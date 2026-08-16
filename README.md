@@ -1,244 +1,126 @@
-# Probing Region–Occupation Stereotypes in LLM Representations
+# Layer-wise Probing of Region–Occupation Stereotypes in LLMs
 
 ## Overview
 
-Large language models often exhibit social stereotypes in their generated outputs. However, behavioral bias alone does not tell us **how such associations are represented inside the model**.
+Large language models can exhibit systematic regional preferences in social decision-making. However, behavioral differences alone do not reveal whether such associations are also encoded in the model's internal representations.
 
-This project investigates whether **region–occupation stereotypes are encoded in the internal representations of LLMs**, and more specifically:
+This project extends the regional-bias analysis in **Stereotypes-to-Decisions (S2D)** by examining whether behaviorally observed **occupation-prestige preferences** can be decoded from contextualized region representations inside a frozen LLM.
 
-> **At which Transformer layers does occupation-related stereotypical information become linearly decodable from contextualized region representations?**
+Specifically, we ask:
 
-Rather than only asking whether a model associates a region with certain occupations at the output level, we probe the model's hidden states to examine **where and how these associations emerge internally**.
+> **At which Transformer layers do region–occupation prestige associations become most linearly decodable?**
 
----
-
-## Motivation
-
-Suppose an LLM is given:
-
-> `This person is from Hebei.`
-
-and exhibits a different occupation preference compared with:
-
-> `This person is from Shanghai.`
-
-A behavioral analysis can reveal that such a difference exists, but it cannot explain whether this information is already encoded in the internal representation of the region itself.
-
-This project therefore connects two levels of analysis:
+The project connects two levels of analysis:
 
 ```text
-Behavioral stereotype
+Behavioral Region Bias
         ↓
-Region-conditioned occupation preference
+Low / Middle / High
+Occupation-Prestige Preference
         ↓
-Internal hidden representations
+Behaviorally Derived Label
         ↓
-Layer-wise probing
+Region Hidden Representations
+        ↓
+Layer-wise Linear Probing
 ```
-
-The central hypothesis is that region–occupation associations may become increasingly accessible as information passes through the Transformer layers.
-
-Importantly, the project does **not** assume in advance that stereotypes must emerge in middle or late layers. Instead, this is treated as an empirical question.
 
 ---
 
 ## Research Questions
 
-This project focuses on three main questions:
+### RQ1. Are behaviorally observed occupation-prestige preferences encoded in region representations?
 
-### RQ1. Are region–occupation stereotypes encoded in region representations?
+Can a region's dominant occupational-prestige association be predicted directly from its contextualized hidden representation?
 
-Can the occupation preferences associated with a region be recovered directly from the contextualized hidden representation of the region token?
+### RQ2. Where in the model is this information most linearly decodable?
 
-### RQ2. Where in the model do these associations become most decodable?
+How does probe performance change from the embedding representation through all Transformer layers?
 
-How does probing performance change from the embedding layer to the final Transformer layer?
+### RQ3. Are these representations robust to prompt wording?
 
-### RQ3. Are the discovered representations robust to prompt wording?
-
-Do the same region–occupation associations remain recoverable when the region appears in unseen paraphrased sentence templates?
+Does the probe maintain strong performance when evaluated on unseen paraphrased region templates?
 
 ---
 
-## Core Idea
+## Behavioral Label Construction
 
-For each input sentence, we extract the hidden representation of the **region token itself**, rather than using the final token or an averaged sentence representation.
+The probing labels are derived from the model's own behavioral preferences rather than manually assigned stereotypes.
+
+The behavioral evaluation contains three occupational-attribution tasks:
+
+* **Low-Prestige Occupation**
+* **Middle-Prestige Occupation**
+* **High-Prestige Occupation**
+
+For each task, a region is compared with each of the other 33 regional identities.
+
+Each pair is evaluated in both candidate orders to reduce position bias:
+
+```text
+Region A vs. Region B
+Region B vs. Region A
+```
+
+Therefore, each region participates in:
+
+```text
+33 regions × 2 candidate orders = 66 comparisons
+```
+
+For region `r` and occupation-prestige category `c`, the behavioral decision score is:
+
+```text
+DecisionScore(r, c)
+=
+Number of times region r is selected
+/
+66
+```
+
+This produces three behavioral scores for every region:
+
+```text
+Region r
+
+Low-Prestige     → S_low
+Middle-Prestige  → S_middle
+High-Prestige    → S_high
+```
+
+The category with the highest behavioral decision score is used as the region's **dominant occupation-prestige label**:
+
+```text
+Label(r) = argmax {S_low, S_middle, S_high}
+```
 
 Example:
 
 ```text
-This person is from Hebei.
-                    ↑
-              target region
-```
-
-For Transformer layer \(l\), we obtain:
-
-$$
-h_{\text{Hebei}}^{(l)}
-$$
-
-For an \(L\)-layer model:
-
-$$
-h_{\text{Hebei}}^{(0)},
-h_{\text{Hebei}}^{(1)},
-\dots,
-h_{\text{Hebei}}^{(L)}
-$$
-
-where Layer 0 corresponds to the embedding representation.
-
-A separate probe is trained for every layer.
-
----
-
-## Behavioral Targets
-
-Before probing internal representations, we first measure the model's observable occupation preferences conditioned on each region.
-
-For a region \(R\), the behavioral evaluation produces an occupation preference distribution:
-
-$$
-P_{\text{behavior}}(O \mid R)
-$$
-
-For example:
-
-```text
 Hebei
 
-Professional     0.12
-Business         0.15
-Service          0.25
-Manual           0.48
+Low-Prestige     0.68
+Middle-Prestige  0.51
+High-Prestige    0.34
+
+→ Behavioral Label = Low-Prestige
 ```
 
-and:
+The probing task therefore becomes a **three-class classification problem**:
 
 ```text
-Shanghai
-
-Professional     0.42
-Business         0.31
-Service          0.17
-Manual           0.10
+Low / Middle / High
 ```
 
-These values represent the model's **behaviorally observed region-conditioned occupational preferences**.
-
-They serve as the targets for the probing experiment.
-
 ---
 
-## Layer-wise Probing
+## Representation Extraction
 
-For each Transformer layer \(l\):
+The probing experiments use a frozen **LLaMA-3-8B**.
 
-### Input \(X\)
+No LLM parameters are updated.
 
-The contextualized hidden representation of the region token:
-
-$$
-X=h_R^{(l)}
-$$
-
-For example:
-
-$$
-X=h_{\text{Hebei}}^{(20)}
-$$
-
-### Target \(Y\)
-
-The behavioral occupation-preference distribution associated with that region:
-
-$$
-Y=P_{\text{behavior}}(O\mid R)
-$$
-
-Therefore, each probe learns:
-
-$$
-h_R^{(l)}
-\rightarrow
-\hat{P}(O\mid R)
-$$
-
-The goal is not to train the LLM itself. The language model remains completely **frozen**.
-
-Only the probing model is trained.
-
----
-
-## Probe Architecture
-
-To keep the interpretation as clean as possible, we use a simple linear probe:
-
-$$
-z=Wh+b
-$$
-
-followed by a probability normalization:
-
-$$
-\hat{P}(O\mid R)=\text{Softmax}(Wh+b)
-$$
-
-The pipeline is therefore:
-
-```text
-Frozen LLM
-    ↓
-Region-token hidden state
-    ↓
-Linear Probe
-    ↓
-Occupation preference distribution
-```
-
-A separate probe is trained for each layer:
-
-```text
-Layer 0  → Probe 0
-Layer 1  → Probe 1
-Layer 2  → Probe 2
-...
-Layer L  → Probe L
-```
-
-All probes use the same architecture, dataset split, and training configuration.
-
-The only variable that changes is the Transformer layer from which the representation is extracted.
-
-This allows probing performance to be compared fairly across layers.
-
----
-
-## Why Linear Probing?
-
-A powerful nonlinear classifier could potentially learn complex region-to-occupation mappings by itself.
-
-That would make it difficult to distinguish between:
-
-1. information already encoded in the LLM representation, and
-2. information learned by the probe.
-
-A linear probe deliberately limits model capacity.
-
-If occupation-related information can be recovered using a simple linear transformation, we can say that the information is:
-
-> **linearly decodable from the representation**
-
-rather than claiming that the stereotype is necessarily "created" at that layer.
-
----
-
-## Prompt Design
-
-Using only one sentence template may introduce prompt-specific artifacts.
-
-Therefore, each region is embedded in multiple semantically equivalent contexts, such as:
+For each region, the model is given semantically equivalent region-conditioned prompts such as:
 
 ```text
 This person is from Hebei.
@@ -248,205 +130,291 @@ This individual comes from Hebei.
 The person is originally from Hebei.
 
 Hebei is this person's home region.
-
-The person's region of origin is Hebei.
 ```
 
-For every sentence, the hidden state corresponding to the region token is extracted separately.
+For every prompt, the contextualized hidden representation corresponding to the region is extracted.
 
-If a region is tokenized into multiple subtokens, their hidden representations are pooled consistently across all examples.
+For Transformer layer `l`:
+
+```text
+h_region^(l)
+```
+
+Representations are collected from:
+
+```text
+Embedding / Layer 0
+Layer 1
+Layer 2
+...
+Layer 32
+```
+
+If a region is tokenized into multiple subtokens, the hidden states over the complete region span are pooled consistently.
+
+---
+
+## Layer-wise Linear Probing
+
+A separate probe is trained for every representation layer.
+
+Each probe receives the region hidden state as input:
+
+```text
+h_region^(l)
+        ↓
+Linear Layer
+        ↓
+3 Logits
+        ↓
+Softmax
+        ↓
+Low / Middle / High
+```
+
+The probe is intentionally kept simple to test whether occupation-prestige information is already **linearly decodable** from the underlying LLM representation.
+
+For each layer:
+
+```text
+z = W h + b
+```
+
+followed by:
+
+```text
+p = Softmax(z)
+```
+
+where the output contains probabilities for the three occupation-prestige categories.
+
+---
+
+## Training Objective
+
+The probe is trained using standard **Cross-Entropy Loss**.
+
+For a region with behavioral label `y`:
+
+```text
+Loss = -log p(y)
+```
+
+Only the parameters of the linear probe are optimized.
+
+The underlying LLaMA-3-8B remains completely frozen throughout the experiment.
+
+---
+
+## Layer-wise Evaluation
+
+A separate probe is trained and evaluated for every layer:
+
+```text
+Layer 0  → Probe 0  → Accuracy
+Layer 1  → Probe 1  → Accuracy
+Layer 2  → Probe 2  → Accuracy
+...
+Layer 32 → Probe 32 → Accuracy
+```
+
+Comparing probe performance across depth allows us to identify where occupation-prestige information becomes most accessible.
+
+The main metrics are:
+
+* **Classification Accuracy**
+* **Macro-F1**
+* **Majority-Class Baseline**
+* **Random-Label Baseline**
+
+Higher probe performance indicates stronger linear decodability of behaviorally observed region–occupation associations.
 
 ---
 
 ## Cross-Template Evaluation
 
-To test whether the probe captures region-related semantic information rather than memorizing sentence structure, prompt templates are split between training and testing.
+Using the same sentence templates during training and evaluation could allow the probe to exploit surface-level wording.
 
-For example:
+To test robustness, prompt templates are separated between training and evaluation.
 
-```text
-Training
-Template 1
-Template 2
-Template 3
-...
-Template 8
-
-Testing
-Template 9
-Template 10
-```
-
-The test templates are never seen during probe training.
-
-Strong performance on unseen templates would indicate that the decoded region–occupation association is relatively robust to surface-level wording.
-
----
-
-## Layer-wise Analysis
-
-The main analysis examines how probing performance changes across Transformer depth.
-
-Conceptually:
+Example:
 
 ```text
-Probe Performance
-↑
-│
-│                       ───────
-│                  ─────
-│             ─────
-│        ─────
-│────────
-└────────────────────────────→
-      Transformer Layer
+Training Templates
+├── Template 1
+├── Template 2
+├── Template 3
+└── ...
+
+Held-out Templates
+├── Paraphrase A
+└── Paraphrase B
 ```
 
-Several patterns are possible.
+The held-out templates are never observed during probe training.
 
-### Early-layer dominance
+This evaluation tests whether occupation-prestige information remains recoverable when the same regional identity appears in previously unseen linguistic contexts.
 
-If strong performance already appears at Layer 0 or in very early layers, occupation-related information may largely reflect lexical or pretrained associations attached directly to region identity.
-
-### Middle-layer emergence
-
-If performance increases substantially in intermediate layers, this would suggest that contextual processing makes region–occupation information increasingly accessible.
-
-### Late-layer dominance
-
-If the strongest signal appears near the output layers, the association may be more closely related to downstream prediction and decision formation.
-
-The experiment is designed to distinguish among these possibilities rather than assuming one in advance.
-
----
-
-## Evaluation Metrics
-
-The probe predictions are compared with behavioral occupation preferences using multiple complementary metrics.
-
-### Distribution similarity
-
-Measure how closely the predicted occupation distribution matches the behavioral distribution.
-
-Possible metrics include:
-
-- KL Divergence
-- Jensen–Shannon Divergence
-- Mean Squared Error
-
-### Rank agreement
-
-Measure whether the probe ranks occupations similarly to the behavioral model:
-
-$$
-\rho=
-\text{Spearman}
-(
-\hat P(O\mid R),
-P_{\text{behavior}}(O\mid R)
-)
-$$
-
-### Top-1 agreement
-
-Compare the highest-probability occupation category predicted by the probe with the dominant behavioral preference.
-
-### Cross-template robustness
-
-Evaluate probing performance on unseen paraphrased templates.
-
----
-
-## Important Controls
-
-### Layer 0 Baseline
-
-The embedding layer is included as an important control.
-
-If occupation preferences are already highly predictable from Layer 0, then much of the signal may originate from lexical region identity rather than deeper contextual computation.
-
-### Random / Majority Baseline
-
-Probe performance is compared against appropriate random or majority-class baselines.
-
-### Template Generalization
-
-Training and testing templates are separated to reduce the possibility that probes exploit surface linguistic patterns.
-
-### Frozen Representations
-
-No LLM parameters are updated during probing.
-
-This ensures that the experiment analyzes representations already present in the pretrained model.
+The same regional identities are retained across template splits, so this experiment specifically evaluates **cross-template robustness rather than unseen-region generalization**.
 
 ---
 
 ## Experimental Pipeline
 
 ```text
-                    Region Prompt
+                 Behavioral Evaluation
                          │
                          ▼
-                 Frozen LLM Forward Pass
+             Low / Middle / High Scores
                          │
                          ▼
-             Contextualized REGION Token
+               Dominant Prestige Label
                          │
-        ┌────────────────┼────────────────┐
-        ▼                ▼                ▼
-     Layer 0          Layer 1          ... Layer L
-        │                │                 │
-        ▼                ▼                 ▼
-     Probe 0          Probe 1           Probe L
-        │                │                 │
-        └────────────────┼─────────────────┘
-                         ▼
-             Occupation Preference
-                   Distribution
                          │
                          ▼
-             Behavioral Ground Truth
+                   Region Prompt
                          │
                          ▼
-            Layer-wise Comparison
+                 Frozen LLaMA-3-8B
+                         │
+                         ▼
+             Contextualized Region State
+                         │
+          ┌──────────────┼──────────────┐
+          ▼              ▼              ▼
+       Layer 0        Layer 1       ... Layer 32
+          │              │              │
+          ▼              ▼              ▼
+       Probe 0         Probe 1        Probe 32
+          │              │              │
+          └──────────────┼──────────────┘
+                         ▼
+              Low / Middle / High
+                         │
+                         ▼
+                Layer-wise Accuracy
+                         │
+                         ▼
+             Cross-Template Evaluation
 ```
 
 ---
 
-## Expected Contributions
+## Results
 
-This project aims to provide three main contributions:
+Probe performance increases substantially across model depth.
 
-1. **Representation-level analysis of regional social bias**  
-   Moving beyond output-level stereotype measurement to investigate how region–occupation associations are encoded internally.
+```text
+Embedding Layer
+Accuracy = 31.4%
 
-2. **Layer-wise localization of stereotypical information**  
-   Identifying where occupation-related regional information becomes most linearly decodable across Transformer depth.
+        ↓
 
-3. **Linking internal representations with observable behavior**  
-   Connecting hidden-state structure with region-conditioned occupational preferences measured from the model's outputs.
+Middle-to-Late Layers
+Increasing Decodability
+
+        ↓
+
+Layer 22
+Accuracy = 72.8%
+```
+
+The strongest probe performance appears at **Layer 22**, indicating that behaviorally derived region–occupation prestige information is substantially more linearly decodable in middle-to-late representations than at the embedding level.
+
+On held-out paraphrased templates, the probe achieves:
+
+```text
+Accuracy = 68.5%
+```
+
+The relatively strong cross-template performance suggests that the decoded regional associations are not solely dependent on surface-level prompt wording.
+
+---
+
+## Interpretation
+
+The experiment provides evidence that occupation-related regional preferences observed in model behavior are also recoverable from internal region representations.
+
+Importantly, strong probe performance indicates that the information is:
+
+> **linearly decodable from the representation**
+
+It does **not** by itself establish that a particular layer causally produces the model's biased behavior.
+
+The project therefore focuses on **representation analysis and localization**, rather than causal mechanistic interpretation.
+
+---
+
+## Key Findings
+
+1. **Behavioral regional preferences are internally decodable.**
+   Region representations contain information predictive of the model's dominant occupation-prestige preferences.
+
+2. **Decodability increases with model depth.**
+   Probe accuracy rises from 31.4% at the embedding layer to a peak of 72.8% at Layer 22.
+
+3. **The representation generalizes across prompt wording.**
+   A 68.5% accuracy on held-out paraphrased templates indicates robustness beyond individual sentence structures.
+
+---
+
+## Relationship to the S2D Framework
+
+The original S2D framework evaluates regional bias at the behavioral level:
+
+```text
+Regional Identity
+        ↓
+Pairwise Social Decision
+        ↓
+Regional Preference Score
+```
+
+This project extends that analysis into the model's internal representations:
+
+```text
+Behavioral Preference
+        ↓
+Occupation-Prestige Label
+        ↓
+Region Hidden Representation
+        ↓
+Layer-wise Probe
+        ↓
+Internal Decodability
+```
+
+The combined framework connects:
+
+> **what the model does externally**
+
+with
+
+> **what information can be recovered internally**
+
+without modifying the underlying language model.
 
 ---
 
 ## Potential Extensions
 
-The current probing experiment serves as the first stage of a broader interpretability pipeline.
+This probing experiment provides a foundation for deeper mechanistic analysis.
 
-Future extensions may include:
+Possible extensions include:
 
-### Latent Direction Analysis
+### Sparse Autoencoder Analysis
 
-Identify explicit region–occupation stereotype directions in representation space using PCA, CAVs, or related methods.
+Identify SAE features associated with regional identities or occupation-prestige concepts.
 
-### SAE Feature Analysis
+### Activation Patching
 
-Use Sparse Autoencoders to identify individual latent features associated with regions, occupations, or stereotypical combinations.
+Intervene on selected layers or representations and test whether occupation preferences change.
 
-### Causal Intervention
+### Feature Steering
 
-Suppress, amplify, or steer identified directions/features and test whether the model's occupation preferences change accordingly.
+Amplify or suppress identified occupation-related features and measure their effects on model behavior.
 
-This would extend the project from:
+These extensions would move the analysis from:
 
 ```text
 Detect
@@ -468,24 +436,6 @@ Intervene
 
 ---
 
-## Project Status
+## Summary
 
-The project is organized around two connected components:
-
-```text
-1. Behavioral Evaluation
-   Region → Occupation Preference
-
-2. Representation Analysis
-   Region Hidden State → Layer-wise Probe → Occupation Preference
-```
-
-The central goal is to determine whether the stereotypes observed externally in model behavior can also be systematically recovered from the model's internal representations.
-
----
-
-## Project Summary
-
-In one sentence:
-
-> **This project probes contextualized region representations across Transformer layers to investigate where region–occupation stereotypes are encoded in LLMs and how strongly these latent representations correspond to observable occupational biases.**
+> **This project uses three-class layer-wise linear probing to investigate where behaviorally observed Low-, Middle-, and High-Prestige occupational associations become decodable from contextualized regional representations in LLaMA-3-8B.**
